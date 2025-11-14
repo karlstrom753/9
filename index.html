@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<title>Innebandy Shooter 3D</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; background: #222; }
+  #hud {
+    position: absolute; top: 10px; left: 10px; color: white;
+    background: rgba(0,0,0,0.4); padding: 10px 15px; border-radius: 10px; font-size: 18px;
+  }
+  #shop {
+    position: absolute; bottom: 15px; right: 15px; width: 230px;
+    color: white; background: rgba(0,0,0,0.4); padding: 15px; border-radius: 12px; border: 2px solid #ffffff66;
+  }
+  button { width: 100%; padding: 10px; border-radius: 8px; background: #ff8a00; border: none; cursor: pointer; font-weight: bold; }
+  button:hover { background: #ffaa33; }
+</style>
+</head>
+<body>
+<div id="hud">
+  Coins: <span id="coins">0</span> | Highscore: <span id="highscore">0</span>
+</div>
+<div id="shop">
+  <h3>Shop</h3>
+  Klubba nivå: <span id="stickLvl">1</span>
+  <button id="buyStick">Uppgradera klubba (50 coins)</button>
+  <p id="msg"></p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+// ------------------ SCENE ------------------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x222222); // lite ljusare mörkgrå
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 5, -15);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enablePan = false;
+controls.enableZoom = false;
+controls.maxPolarAngle = Math.PI/2.2;
+controls.minPolarAngle = Math.PI/6;
+
+// ------------------ LIGHT ------------------
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.7); // ljusare ambient
+scene.add(ambientLight);
+
+const spotLight = new THREE.SpotLight(0xffffff, 1.5); // starkare spotlight på spelaren
+spotLight.position.set(0, 15, -20);
+spotLight.angle = Math.PI/6;
+spotLight.penumbra = 0.5;
+spotLight.castShadow = true;
+scene.add(spotLight);
+
+const goalLight = new THREE.SpotLight(0xff0000, 1.2); // mål spotlight
+goalLight.position.set(0, 15, 10);
+goalLight.angle = Math.PI/6;
+goalLight.penumbra = 0.5;
+goalLight.castShadow = true;
+scene.add(goalLight);
+
+// ------------------ FLOOR ------------------
+const floorMat = new THREE.MeshStandardMaterial({color:0x333333});
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(100,50), floorMat);
+floor.rotation.x = -Math.PI/2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// ------------------ GAME VARIABLES ------------------
+let coins = 0;
+let stickLevel = 1;
+let highscore = Number(localStorage.getItem("realFloorballHighscore")||0);
+document.getElementById("highscore").textContent = highscore;
+
+let ball = null;
+let aimAngle = 0;
+
+// ------------------ PLAYER ------------------
+const playerGroup = new THREE.Group();
+scene.add(playerGroup);
+
+const bodyMat = new THREE.MeshStandardMaterial({color:0xffffff});
+const body = new THREE.Mesh(new THREE.CylinderGeometry(1.5,1.5,4,16), bodyMat);
+body.position.y = 2;
+body.castShadow = true;
+playerGroup.add(body);
+
+const head = new THREE.Mesh(new THREE.SphereGeometry(1.5,16,16), new THREE.MeshStandardMaterial({color:0xffe0bd}));
+head.position.y = 5;
+head.castShadow = true;
+playerGroup.add(head);
+
+let stickMat = new THREE.MeshStandardMaterial({color:0xd68c4d});
+let stickGeom = new THREE.CylinderGeometry(0.2,0.3,8 + stickLevel,8);
+let stick = new THREE.Mesh(stickGeom, stickMat);
+stick.castShadow = true;
+stick.position.set(2,-1,0);
+stick.rotation.z = -Math.PI/3;
+playerGroup.add(stick);
+
+playerGroup.position.set(0,0,-20);
+
+// ------------------ GOAL ------------------
+const goalGroup = new THREE.Group();
+scene.add(goalGroup);
+
+const goalMat = new THREE.MeshStandardMaterial({color:0xff0000});
+const netMat = new THREE.LineBasicMaterial({color:0x000000});
+
+const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.5,5,0.5), goalMat);
+leftPost.position.set(-7.5,2.5,0);
+leftPost.castShadow = true;
+goalGroup.add(leftPost);
+
+const rightPost = leftPost.clone();
+rightPost.position.set(7.5,2.5,0);
+goalGroup.add(rightPost);
+
+const crossbar = new THREE.Mesh(new THREE.BoxGeometry(15,0.5,0.5), goalMat);
+crossbar.position.set(0,5,0);
+goalGroup.add(crossbar);
+
+// Nät
+for(let i=-7;i<=7;i+=1){
+  for(let j=0;j<=5;j+=0.5){
+    const netGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(i,j,0), new THREE.Vector3(i,j,0.5)]);
+    goalGroup.add(new THREE.Line(netGeom, netMat));
+  }
+}
+
+// ------------------ GOALIE ------------------
+const goalie = new THREE.Mesh(new THREE.CylinderGeometry(1.5,1.5,4,16), new THREE.MeshStandardMaterial({color:0x0000ff}));
+goalie.position.set(0,2,0);
+goalie.castShadow = true;
+goalGroup.add(goalie);
+
+let goalieDir = 0.15;
+
+// ------------------ BALL ------------------
+function createBall(){
+  const ballMat = new THREE.MeshStandardMaterial({color:0xffffff});
+  const ballGeom = new THREE.SphereGeometry(0.5,16,16);
+  const b = new THREE.Mesh(ballGeom, ballMat);
+  b.position.set(playerGroup.position.x,1.5, playerGroup.position.z + 2);
+  b.castShadow = true;
+  scene.add(b);
+  return b;
+}
+
+// ------------------ AIM ------------------
+document.addEventListener("mousemove", e=>{
+  const mx = (e.clientX/window.innerWidth)*2-1;
+  const my = -(e.clientY/window.innerHeight)*2+1;
+  aimAngle = Math.atan2(mx,my);
+  playerGroup.rotation.y = aimAngle;
+  stick.rotation.x = -Math.PI/3 + my*0.5;
+});
+
+// ------------------ SHOOT ------------------
+document.addEventListener("click", ()=>{
+  if(!ball){
+    ball = createBall();
+    const speed = 0.5*(stickLevel+5);
+    ball.userData.vx = Math.sin(aimAngle)*speed;
+    ball.userData.vz = Math.cos(aimAngle)*speed;
+  }
+});
+
+// ------------------ SHOP ------------------
+document.getElementById("buyStick").onclick = ()=>{
+  const msg = document.getElementById("msg");
+  if(coins>=50){
+    coins -=50;
+    stickLevel++;
+    msg.textContent="Klubban uppgraderad!";
+    stick.scale.y = 1 + stickLevel*0.2;
+    stick.material.color.setHSL(Math.random(),0.8,0.5);
+  }else{
+    msg.textContent="Inte tillräckligt med coins!";
+  }
+  document.getElementById("coins").textContent=coins;
+  document.getElementById("stickLvl").textContent=stickLevel;
+  setTimeout(()=>msg.textContent="",2500);
+};
+
+// ------------------ ANIMATION ------------------
+function animate(){
+  requestAnimationFrame(animate);
+
+  camera.position.x = playerGroup.position.x - Math.sin(aimAngle)*15;
+  camera.position.z = playerGroup.position.z - Math.cos(aimAngle)*15;
+  camera.position.y = 5;
+  camera.lookAt(playerGroup.position.x,2,playerGroup.position.z);
+
+  goalie.position.x += goalieDir;
+  if(goalie.position.x<-5 || goalie.position.x>5) goalieDir*=-1;
+
+  if(ball){
+    ball.position.x += ball.userData.vx;
+    ball.position.z += ball.userData.vz;
+
+    if(ball.position.z>0 && Math.abs(ball.position.x)<7.5){
+      if(Math.abs(ball.position.x - goalie.position.x) >1.5){
+        coins+=20;
+        document.getElementById("coins").textContent=coins;
+        if(coins>highscore){
+          highscore = coins;
+          localStorage.setItem("realFloorballHighscore",coins);
+          document.getElementById("highscore").textContent=highscore;
+        }
+      }
+      scene.remove(ball);
+      ball=null;
+    }
+
+    if(ball && (Math.abs(ball.position.x)>50 || Math.abs(ball.position.z)>50)){
+      scene.remove(ball);
+      ball=null;
+    }
+  }
+
+  renderer.render(scene,camera);
+}
+
+animate();
+
+// ------------------ RESIZE ------------------
+window.addEventListener("resize", ()=>{
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
